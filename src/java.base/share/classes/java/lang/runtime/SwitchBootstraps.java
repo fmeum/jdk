@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
@@ -730,11 +731,7 @@ public final class SwitchBootstraps {
 
         try {
             // This class is linked at the indy callsite; so define a hidden nestmate.
-            // Allow obsolete helpers from relinking after redefinition or
-            // retransformation to unload independently of the loader.
-            MethodHandles.Lookup lookup = JLA.hasBeenRedefined(caller.lookupClass())
-                    ? caller.defineHiddenClass(classBytes, true, NESTMATE)
-                    : caller.defineHiddenClass(classBytes, true, NESTMATE, STRONG);
+            MethodHandles.Lookup lookup = defineTypeSwitchClass(caller, classBytes);
             MethodHandle typeSwitch = lookup.findStatic(lookup.lookupClass(),
                                                         "typeSwitch",
                                                         addExtraInfo ? MT_TYPE_SWITCH_EXTRA : MT_TYPE_SWITCH);
@@ -745,6 +742,51 @@ public final class SwitchBootstraps {
             return typeSwitch;
         } catch (Throwable t) {
             throw new IllegalArgumentException(t);
+        }
+    }
+
+    private record TypeSwitchClassKey(byte[] classBytes) {
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof TypeSwitchClassKey other && Arrays.equals(classBytes, other.classBytes);
+        }
+
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(classBytes);
+        }
+    }
+
+    private static final ClassValue<ConcurrentHashMap<TypeSwitchClassKey, MethodHandles.Lookup>> TYPE_SWITCH_CLASSES = new ClassValue<>() {
+        @Override
+        protected ConcurrentHashMap<TypeSwitchClassKey, MethodHandles.Lookup> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
+        }
+    };
+
+    /*
+     * Call sites with the same labels in the same class share one type switch class, which also
+     * makes the set of defined classes independent of the order in which call sites are linked.
+     */
+    private static MethodHandles.Lookup defineTypeSwitchClass(MethodHandles.Lookup caller, byte[] classBytes) throws IllegalAccessException {
+        if (JLA.hasBeenRedefined(caller.lookupClass())) {
+            // Allow obsolete helpers from relinking after redefinition or
+            // retransformation to unload independently of the loader.
+            return caller.defineHiddenClass(classBytes, true, NESTMATE);
+        }
+        try {
+            return TYPE_SWITCH_CLASSES.get(caller.lookupClass()).computeIfAbsent(new TypeSwitchClassKey(classBytes), key -> {
+                try {
+                    return caller.defineHiddenClass(key.classBytes(), true, NESTMATE, STRONG);
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+        } catch (IllegalStateException e) {
+            if (e.getCause() instanceof IllegalAccessException iae) {
+                throw iae;
+            }
+            throw e;
         }
     }
 
