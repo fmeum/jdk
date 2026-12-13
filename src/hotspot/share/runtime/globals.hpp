@@ -762,6 +762,10 @@ const int ObjectAlignmentInBytes = 8;
   product(intx, hashCode, 5, EXPERIMENTAL,                                  \
                "(Unstable) select hashCode generation algorithm")           \
                                                                             \
+  product(bool, DeterministicRandomSeed, false, EXPERIMENTAL,               \
+          "Use the same fixed seed for randomized data structures of the "  \
+          "Java class library as when dumping a static CDS archive")        \
+                                                                            \
   product(bool, ReduceSignalUsage, false,                                   \
           "Reduce the use of OS signals in Java and/or the VM")             \
                                                                             \
