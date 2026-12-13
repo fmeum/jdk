@@ -22,6 +22,8 @@
  *
  */
 
+#include "classfile/javaClasses.inline.hpp"
+#include "classfile/vmClasses.hpp"
 #include "classfile/vmSymbols.hpp"
 #include "gc/shared/collectedHeap.hpp"
 #include "jfr/jfrEvents.hpp"
@@ -31,8 +33,10 @@
 #include "memory/padded.hpp"
 #include "memory/resourceArea.hpp"
 #include "memory/universe.hpp"
+#include "oops/fieldStreams.inline.hpp"
 #include "oops/markWord.hpp"
 #include "oops/oop.inline.hpp"
+#include "oops/typeArrayOop.inline.hpp"
 #include "runtime/atomicAccess.hpp"
 #include "runtime/basicLock.inline.hpp"
 #include "runtime/frame.inline.hpp"
@@ -50,6 +54,7 @@
 #include "runtime/safepointMechanism.inline.hpp"
 #include "runtime/safepointVerifiers.hpp"
 #include "runtime/sharedRuntime.hpp"
+#include "runtime/signature.hpp"
 #include "runtime/stubRoutines.hpp"
 #include "runtime/synchronizer.hpp"
 #include "runtime/threads.hpp"
@@ -634,6 +639,124 @@ static SharedGlobals GVars;
 //   There are simple ways to "diffuse" the middle address bits over the
 //   generated hashCode values:
 
+static unsigned int mix_hash(unsigned int h, unsigned int v) {
+  unsigned int k = v * 0xcc9e2d51u;
+  k = (k << 15) | (k >> 17);
+  k *= 0x1b873593u;
+  h ^= k;
+  h = (h << 13) | (h >> 19);
+  return h * 5 + 0xe6546b64u;
+}
+
+// Hashes a class name. Decimal digits are skipped since class names can contain
+// counters that are assigned in a nondeterministic order, e.g. the names of
+// dynamic proxy classes (jdk.proxy1.$Proxy12).
+static unsigned int class_name_hash(const Symbol* sym, bool strip_hidden_suffix) {
+  int len = sym->utf8_length();
+  if (strip_hidden_suffix) {
+    // Hidden class names end with '+' followed by an address-derived suffix.
+    for (int i = len - 1; i >= 0; i--) {
+      if (sym->char_at(i) == '+') {
+        len = i;
+        break;
+      }
+    }
+  }
+  unsigned int h = 0;
+  for (int i = 0; i < len; i++) {
+    char c = sym->char_at(i);
+    if (c < '0' || c > '9') {
+      h = 31 * h + (unsigned int)(unsigned char)c;
+    }
+  }
+  return h;
+}
+
+static unsigned int klass_name_hash(const Klass* k) {
+  bool hidden = k->is_instance_klass() && InstanceKlass::cast(k)->is_hidden();
+  return class_name_hash(k->name(), hidden);
+}
+
+// A hash of an object referenced from a final field, which is its class or,
+// for a Class object, the mirrored class. The contents of a referenced string
+// are not used: they can come from the environment, such as the working
+// directory, and tools that snapshot the heap may drop such fields while
+// keeping the identity hash code.
+static unsigned int referent_hash(oop ref) {
+  if (ref == nullptr) {
+    return 0;
+  }
+  Klass* k = ref->klass();
+  if (k == vmClasses::Class_klass()) {
+    Klass* mirrored = java_lang_Class::as_Klass(ref);
+    if (mirrored == nullptr) {
+      return (unsigned int)java_lang_Class::primitive_type(ref);
+    }
+    return klass_name_hash(mirrored);
+  }
+  return klass_name_hash(k);
+}
+
+// Returns an identity hash code derived from the class of obj and the parts of
+// its state that cannot change after construction: the contents of a string,
+// the name of a class and the values of final instance fields. Other objects
+// of the same class with the same immutable state get the same identity hash
+// code. Unlike the other modes, this does not depend on which thread assigns
+// the identity hash code or on the order in which they are assigned.
+static unsigned int content_derived_hash(oop obj) {
+  Klass* k = obj->klass();
+  unsigned int h = mix_hash(0x1Du, klass_name_hash(k));
+  if (k == vmClasses::String_klass()) {
+    return mix_hash(h, java_lang_String::hash_code_noupdate(obj));
+  }
+  if (k == vmClasses::Class_klass()) {
+    return mix_hash(h, referent_hash(obj));
+  }
+  if (k->is_typeArray_klass()) {
+    typeArrayOop array = typeArrayOop(obj);
+    BasicType type = TypeArrayKlass::cast(k)->element_type();
+    int length = array->length();
+    h = mix_hash(h, (unsigned int)length);
+    // Only hash a prefix of large arrays.
+    int bytes = MIN2(length * type2aelembytes(type), 256);
+    const jbyte* base = (const jbyte*)array->base(type);
+    for (int i = 0; i < bytes; i++) {
+      h = mix_hash(h, (unsigned int)base[i]);
+    }
+    return h;
+  }
+  if (k->is_objArray_klass()) {
+    return mix_hash(h, (unsigned int)objArrayOop(obj)->length());
+  }
+  for (InstanceKlass* ik = InstanceKlass::cast(k); ik != nullptr; ik = ik->java_super()) {
+    for (JavaFieldStream fs(ik); !fs.done(); fs.next()) {
+      AccessFlags flags = fs.access_flags();
+      if (flags.is_static() || !flags.is_final()) {
+        continue;
+      }
+      int offset = fs.offset();
+      switch (Signature::basic_type(fs.signature())) {
+        case T_BOOLEAN: h = mix_hash(h, obj->bool_field(offset)); break;
+        case T_BYTE:    h = mix_hash(h, (unsigned int)obj->byte_field(offset)); break;
+        case T_CHAR:    h = mix_hash(h, obj->char_field(offset)); break;
+        case T_SHORT:   h = mix_hash(h, (unsigned int)obj->short_field(offset)); break;
+        case T_INT:     h = mix_hash(h, (unsigned int)obj->int_field(offset)); break;
+        case T_FLOAT:   h = mix_hash(h, (unsigned int)obj->int_field(offset)); break;
+        case T_LONG:
+        case T_DOUBLE: {
+          jlong v = obj->long_field(offset);
+          h = mix_hash(mix_hash(h, (unsigned int)v), (unsigned int)(v >> 32));
+          break;
+        }
+        case T_OBJECT:
+        case T_ARRAY:   h = mix_hash(h, referent_hash(obj->obj_field(offset))); break;
+        default: break;
+      }
+    }
+  }
+  return h;
+}
+
 intptr_t ObjectSynchronizer::get_next_hash(Thread* current, oop obj) {
   intptr_t value = 0;
   if (hashCode == 0) {
@@ -653,6 +776,8 @@ intptr_t ObjectSynchronizer::get_next_hash(Thread* current, oop obj) {
     value = ++GVars.hc_sequence;
   } else if (hashCode == 4) {
     value = cast_from_oop<intptr_t>(obj);
+  } else if (hashCode == 6) {
+    value = content_derived_hash(obj);
   } else {
     // Marsaglia's xor-shift scheme with thread-specific state
     // This is probably the best overall implementation -- we'll
