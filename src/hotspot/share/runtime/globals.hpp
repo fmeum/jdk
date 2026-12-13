@@ -762,6 +762,10 @@ const int ObjectAlignmentInBytes = 8;
   product(intx, hashCode, 5, EXPERIMENTAL,                                  \
                "(Unstable) select hashCode generation algorithm")           \
                                                                             \
+  product(bool, ReflectionMethodsInDeclarationOrder, false, EXPERIMENTAL,   \
+          "Return the declared methods and constructors of a class in the " \
+          "order of the class file instead of an unspecified order")        \
+                                                                            \
   product(bool, ReduceSignalUsage, false,                                   \
           "Reduce the use of OS signals in Java and/or the VM")             \
                                                                             \

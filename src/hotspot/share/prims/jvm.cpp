@@ -1892,6 +1892,11 @@ static jobjectArray get_class_declared_methods_helper(
     idnums->push(method->method_idnum());
     ++num_methods;
   }
+  if (ReflectionMethodsInDeclarationOrder) {
+    // The idnums follow the class file order, unlike the methods array, which
+    // is sorted by the addresses of the method name symbols.
+    idnums->sort([](int* a, int* b) { return *a - *b; });
+  }
 
   // Allocate result
   objArrayOop r = oopFactory::new_objArray(klass, num_methods, CHECK_NULL);

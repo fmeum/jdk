@@ -1081,6 +1081,9 @@ static void merge_in_new_methods(InstanceKlass* klass,
   // Perform grand merge of existing methods and new methods
   int orig_idx = 0;
   int new_idx = 0;
+  // See sort_methods in classFileParser.cpp.
+  const bool class_file_idnums = ReflectionMethodsInDeclarationOrder;
+  u2 next_new_idnum = checked_cast<u2>(original_methods->length());
 
   for (u2 i = 0; i < new_size; ++i) {
     Method* orig_method = nullptr;
@@ -1109,9 +1112,18 @@ static void merge_in_new_methods(InstanceKlass* klass,
       }
       ++new_idx;
     }
-    // update idnum for new location
-    merged_methods->at(i)->set_method_idnum(i);
-    merged_methods->at(i)->set_orig_method_idnum(i);
+    if (class_file_idnums) {
+      // Keep the idnums of the original methods and number the new ones after them.
+      if (merged_methods->at(i) == new_method) {
+        new_method->set_method_idnum(next_new_idnum);
+        new_method->set_orig_method_idnum(next_new_idnum);
+        next_new_idnum++;
+      }
+    } else {
+      // update idnum for new location
+      merged_methods->at(i)->set_method_idnum(i);
+      merged_methods->at(i)->set_orig_method_idnum(i);
+    }
   }
 
   // Verify correct order
