@@ -805,7 +805,15 @@ public final class StringConcatFactory {
         }
 
         private static MethodHandle generate(Lookup lookup, MethodType args, String[] constants) throws Exception {
-            lookup = STR_LOOKUP;
+            // Spin at most one hidden class per shape, even if call sites of the same shape are
+            // linked concurrently.
+            synchronized (CACHE) {
+                return generateUnsynchronized(args, constants);
+            }
+        }
+
+        private static MethodHandle generateUnsynchronized(MethodType args, String[] constants) throws Exception {
+            Lookup lookup = STR_LOOKUP;
             final MethodType concatArgs = erasedArgs(args);
 
             // 1 argument use built-in method
