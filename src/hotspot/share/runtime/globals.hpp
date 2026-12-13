@@ -762,6 +762,10 @@ const int ObjectAlignmentInBytes = 8;
   product(intx, hashCode, 5, EXPERIMENTAL,                                  \
                "(Unstable) select hashCode generation algorithm")           \
                                                                             \
+  product(bool, DeterministicHiddenClassNames, false, EXPERIMENTAL,         \
+          "Derive the names of hidden classes from their class file bytes " \
+          "instead of the address of their metadata")                       \
+                                                                            \
   product(bool, ReduceSignalUsage, false,                                   \
           "Reduce the use of OS signals in Java and/or the VM")             \
                                                                             \

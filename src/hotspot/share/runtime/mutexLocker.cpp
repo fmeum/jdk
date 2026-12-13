@@ -138,6 +138,7 @@ Monitor* MetaspaceCritical_lock       = nullptr;
 Mutex*   ClassLoaderDataGraph_lock    = nullptr;
 Monitor* ThreadsSMRDelete_lock        = nullptr;
 Mutex*   ThreadIdTableCreate_lock     = nullptr;
+Mutex*   HiddenClassNames_lock        = nullptr;
 Mutex*   SharedDecoder_lock           = nullptr;
 Mutex*   DCmdFactory_lock             = nullptr;
 Mutex*   NMTQuery_lock                = nullptr;
@@ -290,6 +291,7 @@ void mutex_init() {
   MUTEX_DEFN(CodeHeapStateAnalytics_lock     , PaddedMutex  , safepoint);
   MUTEX_DEFN(ThreadsSMRDelete_lock           , PaddedMonitor, service-2); // Holds ConcurrentHashTableResize_lock
   MUTEX_DEFN(ThreadIdTableCreate_lock        , PaddedMutex  , safepoint);
+  MUTEX_DEFN(HiddenClassNames_lock           , PaddedMutex  , nosafepoint);
   MUTEX_DEFN(DCmdFactory_lock                , PaddedMutex  , nosafepoint);
   MUTEX_DEFN(NMTQuery_lock                   , PaddedMutex  , safepoint);
   MUTEX_DEFN(NMTCompilationCostHistory_lock  , PaddedMutex  , nosafepoint);

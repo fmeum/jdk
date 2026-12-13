@@ -6258,6 +6258,26 @@ void ClassFileParser::mangle_hidden_class_name(InstanceKlass* const ik) {
     AtomicAccess::cmpxchg(&counter, (size_t)0, Arguments::default_SharedBaseAddress()); // initialize it
     size_t new_id = AtomicAccess::add(&counter, (size_t)1);
     jio_snprintf(addr_buf, 20, "0x%zx", new_id);
+  } else if (DeterministicHiddenClassNames) {
+    // Derive the suffix from the class file bytes (FNV-1a) so that the name
+    // does not depend on where the InstanceKlass is allocated. Classes with
+    // the same bytes get consecutive suffixes to keep names unique.
+    uint64_t hash = 0xcbf29ce484222325;
+    for (const u1* p = _stream->buffer(); p < _stream->buffer() + _stream->length(); p++) {
+      hash = (hash ^ *p) * 0x100000001b3;
+    }
+    {
+      static HashTable<uint64_t, bool, 1031, AnyObj::C_HEAP, mtClass>* used_suffixes = nullptr;
+      MutexLocker ml(HiddenClassNames_lock, Mutex::_no_safepoint_check_flag);
+      if (used_suffixes == nullptr) {
+        used_suffixes = new (mtClass) HashTable<uint64_t, bool, 1031, AnyObj::C_HEAP, mtClass>();
+      }
+      bool created;
+      while (used_suffixes->put_if_absent(hash, true, &created), !created) {
+        hash++;
+      }
+    }
+    jio_snprintf(addr_buf, 20, "0x%016" PRIx64, hash);
   } else {
     jio_snprintf(addr_buf, 20, INTPTR_FORMAT, p2i(ik));
   }
